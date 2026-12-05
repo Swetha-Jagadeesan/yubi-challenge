@@ -1,8 +1,8 @@
 Submission Header: 2. Illiquid Asset Valuation & Uncertainty Calibration\
 Candidate Name: Swetha J \
 Institution & Roll Identifier: VIT Chennai | 23BCE1651 \
-GitHub Repository Link: \
-Target Commit Hash: dfbd5189f76bc2e53b102c005c419422e6f26b20\
+GitHub Repository Link: https://github.com/Swetha-Jagadeesan/yubi-challenge.git
+Target Commit Hash: dfbd5189f76bc2e53b102c005c419422e6f26b20
 1. Problem Definition \
    Illiquid corporate bonds are less traded. They can experience staleness in their last known traded price, which does not reflect their value estimate in the subsequent valuation period.\
 BondIQ uses the last trades, bond features, and movements in the yield curve to estimate the prices of the bonds. It also offers prediction intervals.
