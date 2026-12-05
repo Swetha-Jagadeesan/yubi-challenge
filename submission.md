@@ -74,4 +74,7 @@ Cache frequently used bond history.
 8. AI Assistance Audit Log
    Tools Used to Build the AI\
 ChatGPT was used in code testing, test building, model explanation, and documentation.\
+AI-assisted Mistake Example\
+The first launch attempt made an assumption that app.py existed in src/. This file was located at the project root, resulting in a file-not-found error.\
+The problem was fixed through inspection of the project structure and modification of the application path.\
    
