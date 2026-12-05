@@ -1,0 +1,24 @@
+{
+    "features": [
+        "previous_price",
+        "previous_ytm",
+        "previous_maturity",
+        "previous_duration",
+        "previous_convexity",
+        "previous_credit_spread",
+        "previous_trade_count",
+        "previous_qvolume",
+        "previous_dvolume",
+        "previous_bid",
+        "previous_ask",
+        "previous_bond_age",
+        "previous_amount"
+    ],
+    "target": "target_price",
+    "prediction_interval": 0.9,
+    "calibration_quantile": 0.9752120971679688,
+    "model": "XGBRegressor",
+    "training_sample_size": 300000,
+    "calibration_sample_size": 100000,
+    "test_sample_size": 100000
+}
