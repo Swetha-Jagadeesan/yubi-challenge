@@ -7,6 +7,7 @@ from pathlib import Path
 from datetime import date
 
 
+
 BASE_DIR = Path(__file__).resolve().parent
 
 MODEL_PATH = BASE_DIR / "models" / "bondiq_model.joblib"
@@ -34,7 +35,6 @@ FEATURES = [
     "market_yield_at_valuation",
     "market_rate_change_since_trade",
 ]
-
 
 
 
@@ -90,6 +90,7 @@ def get_market_yield(market_data, valuation_date):
     return safe_float(latest["market_yield"])
 
 
+
 def get_bond_history(cusip, valuation_date):
     valuation_date = pd.Timestamp(valuation_date)
 
@@ -140,6 +141,7 @@ def get_bond_history(cusip, valuation_date):
 
     finally:
         con.close()
+
 
 
 
@@ -221,6 +223,7 @@ def assess_staleness(days_since_last_trade):
     else:
         return "Highly stale", "error"
 
+
 def search_bonds_by_details(
     maturity_years,
     ytm=None,
@@ -230,12 +233,11 @@ def search_bonds_by_details(
     limit=20,
 ):
     """
-    Search for bonds using remaining maturity and optional YTM.
+    Search bonds using remaining maturity and optional YTM.
 
-    Important:
-    1. Uses only records strictly before valuation date.
-    2. Selects the latest historical record for each CUSIP first.
-    3. Filters the latest records by maturity and optional YTM.
+    Uses only transactions strictly before the valuation date.
+    Retrieves the latest record per CUSIP using aggregation
+    instead of a full ROW_NUMBER window sort.
     """
 
     maturity_years = safe_float(maturity_years, default=np.nan)
@@ -258,7 +260,9 @@ def search_bonds_by_details(
             raise ValueError("Enter a valid YTM.")
 
         if ytm < 0 or ytm > 1:
-            raise ValueError("YTM must be entered as a decimal between 0 and 1.")
+            raise ValueError(
+                "YTM must be entered as a decimal between 0 and 1."
+            )
 
     maturity_min = max(0, maturity_years - maturity_tolerance)
     maturity_max = maturity_years + maturity_tolerance
@@ -266,99 +270,81 @@ def search_bonds_by_details(
     con = duckdb.connect()
 
     try:
-        if ytm is None:
+        query = """
+            WITH latest_bonds AS (
+                SELECT
+                    cusip_id,
+                    arg_max(trade_date, trade_date) AS trade_date,
+                    arg_max(previous_price, trade_date) AS pr,
+                    arg_max(previous_maturity, trade_date) AS previous_maturity,
+                    arg_max(previous_ytm, trade_date) AS previous_ytm,
+                    arg_max(previous_trade_count, trade_date) AS trade_count,
+                    arg_max(previous_dvolume, trade_date) AS dvolume
+                FROM read_parquet(?)
+                WHERE trade_date < CAST(? AS DATE)
+                GROUP BY cusip_id
+            )
 
-            query = """
-                WITH latest_records AS (
-                    SELECT
-                        *,
-                        ROW_NUMBER() OVER (
-                            PARTITION BY cusip_id
-                            ORDER BY trade_date DESC
-                        ) AS rn
-                    FROM read_parquet(?)
-                    WHERE CAST(trade_date AS DATE) < ?
-                ),
+            SELECT
+                cusip_id,
+                trade_date,
+                pr,
+                previous_maturity,
+                previous_ytm,
+                trade_count,
+                dvolume
+            FROM latest_bonds
+            WHERE previous_maturity BETWEEN ? AND ?
+        """
 
-                latest_bonds AS (
-                    SELECT *
-                    FROM latest_records
-                    WHERE rn = 1
-                )
+        params = [
+            str(SOURCE_PATH),
+            valuation_date.date(),
+            maturity_min,
+            maturity_max,
+        ]
 
-                SELECT *
-                FROM latest_bonds
-                WHERE previous_maturity BETWEEN ? AND ?
-                ORDER BY
-                    ABS(previous_maturity - ?) ASC
-                LIMIT ?
+        if ytm is not None:
+            query += """
+                AND previous_ytm BETWEEN ? AND ?
             """
-
-            params = [
-                str(SOURCE_PATH),
-                valuation_date.date(),
-                maturity_min,
-                maturity_max,
-                maturity_years,
-                limit,
-            ]
-
-        else:
-
-            query = """
-                WITH latest_records AS (
-                    SELECT
-                        *,
-                        ROW_NUMBER() OVER (
-                            PARTITION BY cusip_id
-                            ORDER BY trade_date DESC
-                        ) AS rn
-                    FROM read_parquet(?)
-                    WHERE CAST(trade_date AS DATE) < ?
-                ),
-
-                latest_bonds AS (
-                    SELECT *
-                    FROM latest_records
-                    WHERE rn = 1
-                )
-
-                SELECT *
-                FROM latest_bonds
-                WHERE previous_maturity BETWEEN ? AND ?
-                  AND previous_ytm BETWEEN ? AND ?
-                ORDER BY
-                    ABS(previous_maturity - ?) +
-                    10 * ABS(previous_ytm - ?) ASC
-                LIMIT ?
-            """
-
-            params = [
-                str(SOURCE_PATH),
-                valuation_date.date(),
-                maturity_min,
-                maturity_max,
+            params.extend([
                 ytm - ytm_tolerance,
                 ytm + ytm_tolerance,
-                maturity_years,
-                ytm,
-                limit,
-            ]
+            ])
+
+        if ytm is None:
+            query += """
+                ORDER BY ABS(previous_maturity - ?) ASC
+                LIMIT ?
+            """
+            params.extend([maturity_years, limit])
+
+        else:
+            query += """
+                ORDER BY
+                    ABS(previous_maturity - ?)
+                    + 10 * ABS(previous_ytm - ?) ASC
+                LIMIT ?
+            """
+            params.extend([maturity_years, ytm, limit])
 
         results = con.execute(query, params).df()
-
-        if results.empty:
-            return results
 
         return results
 
     finally:
         con.close()
 
+# ============================================================
+# BOND VALUATION ENGINE
+# ============================================================
 
 def estimate_bond_value(cusip, valuation_date):
 
     valuation_date = pd.Timestamp(valuation_date)
+
+   
 
     if valuation_date > pd.Timestamp.today().normalize():
         raise ValueError("Future valuation dates are not allowed.")
@@ -372,12 +358,9 @@ def estimate_bond_value(cusip, valuation_date):
     if not MARKET_PATH.exists():
         raise FileNotFoundError("Market data file is missing.")
 
-    
 
     model = load_model()
     market_data = load_market_data()
-
-  
 
     history = get_bond_history(cusip, valuation_date)
 
@@ -480,9 +463,7 @@ def estimate_bond_value(cusip, valuation_date):
     if not np.isfinite(previous_duration) or previous_duration < 0:
         raise ValueError("Bond duration is missing or invalid.")
 
-    # --------------------------------------------------------
-    # 5. GET MARKET YIELD
-    # --------------------------------------------------------
+   
     market_yield_at_valuation = get_market_yield(
     market_data,
     valuation_date,
@@ -506,6 +487,8 @@ def estimate_bond_value(cusip, valuation_date):
 
     if not np.isfinite(baseline_price) or baseline_price <= 0:
         raise ValueError("Market-adjusted baseline is invalid.")
+
+   
 
     feature_values = {
         "last_observed_price": last_price,
@@ -536,21 +519,22 @@ def estimate_bond_value(cusip, valuation_date):
         np.nan,
     ).fillna(0)
 
-   
+  
+
     predicted_residual = float(
         np.asarray(model.predict(model_input)).reshape(-1)[0]
     )
     if not np.isfinite(predicted_residual):
         raise ValueError("Model produced an invalid price estimate.")
     
-   
+    
 
     predicted_price = baseline_price + predicted_residual
 
     if not np.isfinite(predicted_price) or predicted_price <= 0:
         raise ValueError("Final estimated bond price is invalid.")
 
-
+    
 
     lower_90 = predicted_price - Q90
     upper_90 = predicted_price + Q90
@@ -558,12 +542,11 @@ def estimate_bond_value(cusip, valuation_date):
     lower_95 = predicted_price - Q95
     upper_95 = predicted_price + Q95
 
-   
+    
 
     staleness, staleness_description = assess_staleness(
         days_since_last_trade
     )
-
 
 
     recent_history = get_recent_transaction_history(
@@ -603,7 +586,6 @@ def estimate_bond_value(cusip, valuation_date):
 
         "recent_history": recent_history,
     }
-
 
 st.set_page_config(
     page_title="BondIQ | Bond Valuation",
@@ -703,7 +685,6 @@ if submitted:
 
 
 
-
 results = st.session_state.get("bond_search_results")
 
 if results is not None:
@@ -745,7 +726,7 @@ if results is not None:
             hide_index=True,
         )
 
-    
+      
 
         def bond_label(index):
 
@@ -775,7 +756,7 @@ if results is not None:
             "You do not need to enter it manually."
         )
 
-       
+        
 
         if st.button(
             "Estimate selected bond value",
@@ -838,10 +819,6 @@ if (
         valuation["upper_95"] * face_value / 100
     )
 
-    # --------------------------------------------------------
-    # MAIN VALUATION METRICS
-    # --------------------------------------------------------
-
     col1, col2, col3 = st.columns(3)
 
     col1.metric(
@@ -865,7 +842,6 @@ if (
         "the clean price to the entered face value. It excludes "
         "accrued interest."
     )
-
 
 
     st.subheader("Prediction uncertainty")
@@ -989,8 +965,6 @@ if (
         f"{valuation['last_trade_date']}"
     )
 
-
-
     st.subheader("Recent transaction history")
 
     recent_history = valuation["recent_history"]
@@ -1007,7 +981,7 @@ if (
             hide_index=True,
         )
 
-    
+   
 
     st.subheader("Export valuation")
 
@@ -1035,7 +1009,7 @@ if (
         mime="text/csv",
     )
 
-
+   
 
     with st.expander("Important limitations"):
 
