@@ -6,9 +6,6 @@ import joblib
 from pathlib import Path
 from datetime import date
 
-# ============================================================
-# CONFIGURATION
-# ============================================================
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -39,9 +36,7 @@ FEATURES = [
 ]
 
 
-# ============================================================
-# LOAD MODEL AND MARKET DATA
-# ============================================================
+
 
 @st.cache_resource
 def load_model():
@@ -75,9 +70,7 @@ def safe_float(value, default=0.0):
     except (TypeError, ValueError, OverflowError):
         return default
 
-# ============================================================
-# MARKET YIELD
-# ============================================================
+
 
 def get_market_yield(market_data, valuation_date):
     valuation_date = pd.Timestamp(valuation_date)
@@ -96,9 +89,6 @@ def get_market_yield(market_data, valuation_date):
 
     return safe_float(latest["market_yield"])
 
-# ============================================================
-# BOND HISTORY
-# ============================================================
 
 def get_bond_history(cusip, valuation_date):
     valuation_date = pd.Timestamp(valuation_date)
@@ -152,13 +142,6 @@ def get_bond_history(cusip, valuation_date):
         con.close()
 
 
-# ============================================================
-# RECENT TRANSACTION HISTORY
-# ============================================================
-
-# ============================================================
-# RECENT TRANSACTION HISTORY
-# ============================================================
 
 def get_recent_transaction_history(cusip, valuation_date, limit=10):
     valuation_date = pd.Timestamp(valuation_date)
@@ -195,7 +178,6 @@ def get_recent_transaction_history(cusip, valuation_date, limit=10):
                 ]
             )
 
-        # Support both raw and engineered column names.
         column_options = {
             "trade_date": ["trade_date"],
             "price": ["pr", "target_price", "previous_price"],
@@ -228,9 +210,6 @@ def get_recent_transaction_history(cusip, valuation_date, limit=10):
     finally:
         con.close()
 
-# ============================================================
-# STALENESS ASSESSMENT
-# ============================================================
 def assess_staleness(days_since_last_trade):
 
     if days_since_last_trade <= 7:
@@ -375,17 +354,11 @@ def search_bonds_by_details(
 
     finally:
         con.close()
-# ============================================================
-# BOND VALUATION ENGINE
-# ============================================================
+
 
 def estimate_bond_value(cusip, valuation_date):
 
     valuation_date = pd.Timestamp(valuation_date)
-
-    # --------------------------------------------------------
-    # 1. VALIDATE INPUTS
-    # --------------------------------------------------------
 
     if valuation_date > pd.Timestamp.today().normalize():
         raise ValueError("Future valuation dates are not allowed.")
@@ -399,16 +372,12 @@ def estimate_bond_value(cusip, valuation_date):
     if not MARKET_PATH.exists():
         raise FileNotFoundError("Market data file is missing.")
 
-    # --------------------------------------------------------
-    # 2. LOAD MODEL AND MARKET DATA
-    # --------------------------------------------------------
+    
 
     model = load_model()
     market_data = load_market_data()
 
-    # --------------------------------------------------------
-    # 3. GET LATEST STRICTLY PRIOR BOND TRANSACTION
-    # --------------------------------------------------------
+  
 
     history = get_bond_history(cusip, valuation_date)
 
@@ -423,9 +392,6 @@ def estimate_bond_value(cusip, valuation_date):
             "A strictly earlier transaction is required for valuation."
         )
 
-        # --------------------------------------------------------
-    # 4. EXTRACT HISTORICAL BOND FEATURES
-    # --------------------------------------------------------
 
     def get_history_value(*keys, default=0.0):
         for key in keys:
@@ -530,9 +496,7 @@ def estimate_bond_value(cusip, valuation_date):
         market_yield_at_valuation - market_yield_at_trade
     )
 
-    # --------------------------------------------------------
-    # 6. MARKET-ADJUSTED BASELINE
-    # --------------------------------------------------------
+   
 
     baseline_price = last_price * (
         1
@@ -542,10 +506,6 @@ def estimate_bond_value(cusip, valuation_date):
 
     if not np.isfinite(baseline_price) or baseline_price <= 0:
         raise ValueError("Market-adjusted baseline is invalid.")
-
-    # --------------------------------------------------------
-    # 7. BUILD MODEL INPUT FEATURES
-    # --------------------------------------------------------
 
     feature_values = {
         "last_observed_price": last_price,
@@ -576,28 +536,21 @@ def estimate_bond_value(cusip, valuation_date):
         np.nan,
     ).fillna(0)
 
-    # --------------------------------------------------------
-    # 8. PREDICT ML RESIDUAL
-    # --------------------------------------------------------
-
+   
     predicted_residual = float(
         np.asarray(model.predict(model_input)).reshape(-1)[0]
     )
     if not np.isfinite(predicted_residual):
         raise ValueError("Model produced an invalid price estimate.")
     
-    # --------------------------------------------------------
-    # 9. FINAL ESTIMATED PRICE
-    # --------------------------------------------------------
+   
 
     predicted_price = baseline_price + predicted_residual
 
     if not np.isfinite(predicted_price) or predicted_price <= 0:
         raise ValueError("Final estimated bond price is invalid.")
 
-    # --------------------------------------------------------
-    # 10. UNCERTAINTY INTERVALS
-    # --------------------------------------------------------
+
 
     lower_90 = predicted_price - Q90
     upper_90 = predicted_price + Q90
@@ -605,17 +558,13 @@ def estimate_bond_value(cusip, valuation_date):
     lower_95 = predicted_price - Q95
     upper_95 = predicted_price + Q95
 
-    # --------------------------------------------------------
-    # 11. STALENESS ASSESSMENT
-    # --------------------------------------------------------
+   
 
     staleness, staleness_description = assess_staleness(
         days_since_last_trade
     )
 
-    # --------------------------------------------------------
-    # 12. RECENT TRANSACTION HISTORY
-    # --------------------------------------------------------
+
 
     recent_history = get_recent_transaction_history(
         cusip,
@@ -623,9 +572,6 @@ def estimate_bond_value(cusip, valuation_date):
         limit=10,
     )
 
-    # --------------------------------------------------------
-    # 13. RETURN RESULTS
-    # --------------------------------------------------------
 
     return {
         "cusip": cusip,
@@ -657,9 +603,7 @@ def estimate_bond_value(cusip, valuation_date):
 
         "recent_history": recent_history,
     }
-# ============================================================
-# STREAMLIT INVESTOR INTERFACE
-# ============================================================
+
 
 st.set_page_config(
     page_title="BondIQ | Bond Valuation",
@@ -679,9 +623,6 @@ st.write(
 
 st.divider()
 
-# ------------------------------------------------------------
-# INPUT FORM
-# ------------------------------------------------------------
 
 st.header("1. Enter Bond Details")
 
@@ -733,9 +674,6 @@ with st.form("bond_search_form"):
     )
 
 
-# ------------------------------------------------------------
-# SEARCH MATCHING BONDS
-# ------------------------------------------------------------
 
 if submitted:
 
@@ -764,9 +702,7 @@ if submitted:
         st.error(f"Bond search failed: {e}")
 
 
-# ------------------------------------------------------------
-# DISPLAY MATCHING BONDS
-# ------------------------------------------------------------
+
 
 results = st.session_state.get("bond_search_results")
 
@@ -809,9 +745,7 @@ if results is not None:
             hide_index=True,
         )
 
-        # ----------------------------------------------------
-        # SELECT A BOND
-        # ----------------------------------------------------
+    
 
         def bond_label(index):
 
@@ -841,9 +775,7 @@ if results is not None:
             "You do not need to enter it manually."
         )
 
-        # ----------------------------------------------------
-        # RUN VALUATION
-        # ----------------------------------------------------
+       
 
         if st.button(
             "Estimate selected bond value",
@@ -866,9 +798,7 @@ if results is not None:
                 st.error(f"Valuation failed: {e}")
 
 
-# ------------------------------------------------------------
-# DISPLAY VALUATION RESULTS
-# ------------------------------------------------------------
+
 
 valuation = st.session_state.get("bond_valuation_result")
 
@@ -936,9 +866,7 @@ if (
         "accrued interest."
     )
 
-    # --------------------------------------------------------
-    # UNCERTAINTY
-    # --------------------------------------------------------
+
 
     st.subheader("Prediction uncertainty")
 
@@ -978,9 +906,6 @@ if (
         "groups still needs validation."
     )
 
-    # --------------------------------------------------------
-    # STALENESS AND TRADING ACTIVITY
-    # --------------------------------------------------------
 
     st.subheader("Trading activity and data freshness")
 
@@ -1023,9 +948,6 @@ if (
             "interval before using this estimate."
         )
 
-    # --------------------------------------------------------
-    # VALUATION BREAKDOWN
-    # --------------------------------------------------------
 
     st.subheader("Valuation breakdown")
 
@@ -1067,9 +989,7 @@ if (
         f"{valuation['last_trade_date']}"
     )
 
-    # --------------------------------------------------------
-    # RECENT TRANSACTION HISTORY
-    # --------------------------------------------------------
+
 
     st.subheader("Recent transaction history")
 
@@ -1087,9 +1007,7 @@ if (
             hide_index=True,
         )
 
-    # --------------------------------------------------------
-    # DOWNLOAD VALUATION
-    # --------------------------------------------------------
+    
 
     st.subheader("Export valuation")
 
@@ -1117,9 +1035,7 @@ if (
         mime="text/csv",
     )
 
-    # --------------------------------------------------------
-    # IMPORTANT LIMITATIONS
-    # --------------------------------------------------------
+
 
     with st.expander("Important limitations"):
 
